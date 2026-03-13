@@ -1,0 +1,314 @@
+<!DOCTYPE html>
+<html lang="zh-TW">
+<head>
+    <meta charset="UTF-8">
+    <meta name="viewport" content="width=device-width, initial-scale=1.0, maximum-scale=1.0, user-scalable=no">
+    <title>𓃥白六數獨 2026 - 拖拽選單版</title>
+    <style>
+        :root {
+            --bg-color: #f0f4f8;
+            --primary: #3b82f6;
+            --secondary: #64748b;
+            --error: #ef4444;
+            --cell-size: clamp(35px, 10vw, 45px);
+        }
+
+        body {
+            font-family: system-ui, -apple-system, sans-serif;
+            background-color: var(--bg-color);
+            margin: 0; display: flex; justify-content: center; align-items: center;
+            height: 100vh; overflow: hidden; touch-action: none; /* 防止移動端瀏覽器預設行為 */
+        }
+
+        .screen { display: none; flex-direction: column; align-items: center; width: 100%; height: 100%; justify-content: center; }
+        .screen.active { display: flex; }
+
+        /* 遊戲介面 */
+        .header { display: flex; justify-content: space-between; width: calc(var(--cell-size) * 9); margin-bottom: 10px; align-items: center; }
+        .timer { font-size: 1.2rem; font-weight: bold; color: var(--secondary); font-variant-numeric: tabular-nums;}
+        .sudoku-grid { display: grid; grid-template-columns: repeat(9, var(--cell-size)); border: 3px solid #1e293b; background: white; position: relative;}
+        .cell { width: var(--cell-size); height: var(--cell-size); border: 0.5px solid #cbd5e1; display: flex; justify-content: center; align-items: center; font-size: calc(var(--cell-size) * 0.7); cursor: pointer; transition: background 0.1s; user-select: none;}
+        .cell.fixed { background: #f1f5f9; font-weight: 800; color: #1e293b;}
+        .cell.conflict { color: var(--error); background: #fee2e2;}
+        .cell.selected { background: #dbeafe; outline: 3px solid var(--primary); z-index: 5;}
+        
+        .cell:nth-child(3n) { border-right: 2px solid #1e293b; }
+        .cell:nth-child(9n) { border-right: 0.5px solid #cbd5e1; }
+        .sudoku-grid > .cell:nth-child(n+19):nth-child(-n+27), .sudoku-grid > .cell:nth-child(n+46):nth-child(-n+54) { border-bottom: 3px solid #1e293b; }
+
+        /* 可拖拽的數字面板 */
+        .number-pad { 
+            position: fixed; /* 改為 fixed 以便自由移動 */
+            display: none; grid-template-columns: repeat(3, 1fr); gap: 5px; 
+            padding: 10px; background: white; border-radius: 12px; 
+            box-shadow: 0 15px 45px rgba(0,0,0,0.4); z-index: 500; 
+            border: 2px solid var(--primary);
+            touch-action: none; cursor: move;
+        }
+        
+        /* 增加一個拖動手把的視覺提示 */
+        .number-pad::before {
+            content: '::: 拖動選單 :::';
+            grid-column: span 3;
+            text-align: center;
+            font-size: 10px;
+            color: #94a3b8;
+            margin-bottom: 5px;
+        }
+
+        .pad-btn { width: 48px; height: 48px; display: flex; justify-content: center; align-items: center; cursor: pointer; font-weight: bold; font-size: 1.3rem; background: #f8fafc; border-radius: 8px; border: 1px solid #e2e8f0;}
+
+        /* 慶祝與排行榜樣式維持前版... */
+        #winScreen { position: fixed; top: 0; left: 0; width: 100%; height: 100%; background: rgba(255, 255, 255, 0.1); backdrop-filter: blur(20px); z-index: 1000; display: none; flex-direction: column; justify-content: center; align-items: center; cursor: pointer; }
+        .big-congrats { font-size: clamp(3rem, 15vw, 6rem); font-weight: 900; background: linear-gradient(to right, #ff1f1f, #ff8c00, #ffee00, #22c55e, #3b82f6, #8b5cf6, #ff1f1f); background-size: 200% auto; -webkit-background-clip: text; background-clip: text; color: transparent; animation: rainbowScroll 2s linear infinite; text-align: center; }
+        @keyframes rainbowScroll { to { background-position: 200% center; } }
+        .rank-container { background: rgba(255,255,255,0.95); padding: 25px; border-radius: 20px; width: 85%; max-width: 420px; }
+        .rank-item { display: flex; justify-content: space-between; padding: 8px; border-bottom: 1px solid #eee; }
+        .new-record { background: var(--error) !important; color: white !important; border-radius: 8px; }
+        .btn-main { background: var(--primary); color: white; border: none; padding: 14px 40px; font-size: 1.2rem; border-radius: 50px; cursor: pointer; margin-top: 25px; font-weight: 800; }
+    </style>
+</head>
+<body>
+
+    <div id="startScreen" class="screen active">
+        <div style="text-align:center; background:white; padding:40px; border-radius:25px; box-shadow:0 10px 25px rgba(0,0,0,0.1);">
+            <h1>𓃥白六數獨 2026</h1>
+            <select id="difficulty" style="padding:12px; font-size:1.1rem; width:220px; margin-bottom:30px;">
+                <option value="easy">初級 (簡單)</option>
+                <option value="medium" selected>中級 (普通)</option>
+                <option value="hard">高級 (挑戰)</option>
+            </select><br>
+            <button class="btn-main" onclick="startGame()">開始挑戰</button>
+        </div>
+    </div>
+
+    <div id="gameScreen" class="screen">
+        <div class="header">
+            <div class="timer" id="timer">00:00</div>
+            <button onclick="togglePause()" id="pauseBtn" style="padding:6px 18px; border-radius:8px; border:none; cursor:pointer; font-weight:bold;">暫停</button>
+        </div>
+        <div style="position:relative;">
+            <div id="pauseOverlay" style="position:absolute; top:0; left:0; width:100%; height:100%; background:rgba(148,163,184,0.9); display:none; justify-content:center; align-items:center; z-index:200; backdrop-filter:blur(4px);"><button class="btn-main" onclick="togglePause()">繼續遊戲</button></div>
+            <div class="sudoku-grid" id="grid"></div>
+        </div>
+    </div>
+
+    <div class="number-pad" id="numberPad">
+        <div class="pad-btn" onpointerdown="inputNumber(1)">1</div>
+        <div class="pad-btn" onpointerdown="inputNumber(2)">2</div>
+        <div class="pad-btn" onpointerdown="inputNumber(3)">3</div>
+        <div class="pad-btn" onpointerdown="inputNumber(4)">4</div>
+        <div class="pad-btn" onpointerdown="inputNumber(5)">5</div>
+        <div class="pad-btn" onpointerdown="inputNumber(6)">6</div>
+        <div class="pad-btn" onpointerdown="inputNumber(7)">7</div>
+        <div class="pad-btn" onpointerdown="inputNumber(8)">8</div>
+        <div class="pad-btn" onpointerdown="inputNumber(9)">9</div>
+        <div class="pad-btn" style="grid-column:span 3; height:35px; font-size:1rem; background:#f1f5f9;" onpointerdown="inputNumber(null)">清除</div>
+    </div>
+
+    <div id="winScreen" onclick="showLeaderboard()">
+        <canvas id="confettiCanvas" style="position:absolute;top:0;left:0;width:100%;height:100%;pointer-events:none;"></canvas>
+        <h1 class="big-congrats">恭喜完成！</h1>
+        <p id="thisTime" style="font-size:2rem; font-weight:bold; color:#1e293b; margin-top:10px;"></p>
+        <div style="margin-top:50px; color:#64748b;">—— 點擊螢幕查看紀錄 ——</div>
+    </div>
+
+    <div id="leaderboardScreen" class="screen">
+        <div class="rank-container" id="rankContent"></div>
+        <button class="btn-main" onclick="location.reload()">回主選單</button>
+    </div>
+
+    <script>
+        let gameState = [], fixedMask = [], selectedIdx = null;
+        let timerSeconds = 0, timerInterval = null, isPaused = false;
+        let currentDifficulty = 'medium';
+        let latestRecordId = null;
+        const HOLES = { easy: 30, medium: 45, hard: 58 };
+
+        // --- 選單拖拽邏輯 ---
+        const pad = document.getElementById('numberPad');
+        let isDragging = false;
+        let offsetX, offsetY;
+
+        pad.addEventListener('pointerdown', (e) => {
+            // 如果點擊的是按鈕，延遲判斷是點擊還是拖拽
+            isDragging = true;
+            offsetX = e.clientX - pad.offsetLeft;
+            offsetY = e.clientY - pad.offsetTop;
+            pad.setPointerCapture(e.pointerId);
+            pad.style.transition = 'none'; // 拖動時關閉動畫
+        });
+
+        pad.addEventListener('pointermove', (e) => {
+            if (!isDragging) return;
+            const x = e.clientX - offsetX;
+            const y = e.clientY - offsetY;
+            pad.style.left = `${x}px`;
+            pad.style.top = `${y}px`;
+        });
+
+        pad.addEventListener('pointerup', (e) => {
+            isDragging = false;
+            pad.releasePointerCapture(e.pointerId);
+        });
+
+        function inputNumber(num) {
+            if (isDragging) return; // 如果正在拖動，不觸發輸入
+            if (selectedIdx === null) return;
+            gameState[selectedIdx] = num || 0;
+            render();
+            pad.style.display = 'none';
+            if (!gameState.includes(0) && !document.querySelector('.conflict')) win();
+        }
+
+        // --- 遊戲邏輯 ---
+        function startGame() {
+            currentDifficulty = document.getElementById('difficulty').value;
+            generatePuzzle(HOLES[currentDifficulty]);
+            document.querySelectorAll('.screen').forEach(s => s.classList.remove('active'));
+            document.getElementById('gameScreen').classList.add('active');
+            timerSeconds = 0; startTimer();
+        }
+
+        function startTimer() {
+            clearInterval(timerInterval);
+            timerInterval = setInterval(() => {
+                timerSeconds++;
+                const m = Math.floor(timerSeconds/60).toString().padStart(2, '0');
+                const s = (timerSeconds%60).toString().padStart(2, '0');
+                document.getElementById('timer').innerText = `${m}:${s}`;
+            }, 1000);
+        }
+
+        function togglePause() {
+            isPaused = !isPaused;
+            document.getElementById('pauseOverlay').style.display = isPaused ? 'flex' : 'none';
+            document.getElementById('pauseBtn').innerText = isPaused ? '恢復' : '暫停';
+            if (isPaused) { clearInterval(timerInterval); pad.style.display = 'none'; } else startTimer();
+        }
+
+        function generatePuzzle(holes) {
+            gameState = solveSudoku(Array(81).fill(0));
+            fixedMask = Array(81).fill(true);
+            let removed = 0;
+            while (removed < holes) {
+                let r = Math.floor(Math.random()*81);
+                if (fixedMask[r]) { fixedMask[r]=false; gameState[r]=0; removed++; }
+            }
+            render();
+        }
+
+        function render() {
+            const gridEl = document.getElementById('grid');
+            gridEl.innerHTML = '';
+            gameState.forEach((val, i) => {
+                const cell = document.createElement('div');
+                cell.className = `cell ${fixedMask[i] ? 'fixed' : ''}`;
+                cell.innerText = val || '';
+                if (!fixedMask[i]) cell.onclick = (e) => {
+                    if (isPaused) return;
+                    e.stopPropagation();
+                    selectedIdx = i;
+                    document.querySelectorAll('.cell').forEach(c => c.classList.remove('selected'));
+                    cell.classList.add('selected');
+                    
+                    // 初始顯示位置：格子旁邊
+                    const rect = cell.getBoundingClientRect();
+                    pad.style.display = 'grid';
+                    pad.style.left = `${Math.min(rect.left, window.innerWidth - 180)}px`;
+                    pad.style.top = `${Math.max(10, rect.top - 100)}px`;
+                };
+                gridEl.appendChild(cell);
+            });
+            validate();
+        }
+
+        function validate() {
+            const cells = document.getElementById('grid').children;
+            gameState.forEach((val, i) => {
+                if (!val) return;
+                let r=Math.floor(i/9), c=i%9, conflict=false;
+                gameState.forEach((v2, j) => {
+                    if (i === j || v2 !== val) return;
+                    let r2=Math.floor(j/9), c2=j%9;
+                    if (r===r2 || c===c2 || (Math.floor(r/3)===Math.floor(r2/3)&&Math.floor(c/3)===Math.floor(c2/3))) conflict=true;
+                });
+                if (conflict) cells[i].classList.add('conflict');
+            });
+        }
+
+        function win() {
+            clearInterval(timerInterval);
+            document.getElementById('thisTime').innerText = `耗時 ${document.getElementById('timer').innerText}`;
+            saveRecord(currentDifficulty, timerSeconds);
+            document.getElementById('winScreen').style.display = 'flex';
+            initConfetti();
+        }
+
+        function saveRecord(diff, seconds) {
+            let records = JSON.parse(localStorage.getItem('sudoku_ranks') || '{"easy":[],"medium":[],"hard":[]}');
+            const newEntry = { id: Date.now(), time: seconds, date: new Date().toLocaleDateString() };
+            records[diff].push(newEntry); records[diff].sort((a, b) => a.time - b.time); records[diff] = records[diff].slice(0, 5);
+            localStorage.setItem('sudoku_ranks', JSON.stringify(records));
+            latestRecordId = records[diff].find(r => r.id === newEntry.id) ? newEntry.id : null;
+        }
+
+        function showLeaderboard() {
+            document.getElementById('winScreen').style.display = 'none';
+            const records = JSON.parse(localStorage.getItem('sudoku_ranks') || '{}');
+            const container = document.getElementById('rankContent');
+            container.innerHTML = '<h1 style="text-align:center; color:var(--primary);">阿幸數獨 英雄榜</h1>';
+            const diffNames = { easy: '初級', medium: '中級', hard: '高級' };
+            for (let diff in diffNames) {
+                let html = `<div style="font-weight:bold; border-bottom:2px solid var(--primary); margin-top:10px;">${diffNames[diff]}</div>`;
+                (records[diff] || []).forEach((r, idx) => {
+                    const isNew = r.id === latestRecordId;
+                    html += `<div class="rank-item ${isNew ? 'new-record' : ''}"><span>NO.${idx+1}</span><span>${Math.floor(r.time/60)}:${(r.time%60).toString().padStart(2,'0')}</span></div>`;
+                });
+                container.innerHTML += html;
+            }
+            document.querySelectorAll('.screen').forEach(s => s.classList.remove('active'));
+            document.getElementById('leaderboardScreen').classList.add('active');
+        }
+
+        // --- 輔助：數獨求解與彩帶 (略) ---
+        function solveSudoku(b) {
+            const isValid = (idx, n) => {
+                let rr = Math.floor(idx/9), cc = idx%9;
+                for (let i=0; i<9; i++) if (b[rr*9+i]===n || b[i*9+cc]===n) return false;
+                let br=Math.floor(rr/3)*3, bc=Math.floor(cc/3)*3;
+                for(let i=0;i<3;i++) for(let j=0;j<3;j++) if(b[(br+i)*9+bc+j]===n) return false; return true;
+            };
+            const rec = (idx) => {
+                if (idx === 81) return true;
+                let nums = [1,2,3,4,5,6,7,8,9].sort(() => Math.random()-0.5);
+                for (let n of nums) if (isValid(idx, n)) { b[idx]=n; if (rec(idx+1)) return true; b[idx]=0; } return false;
+            }; rec(0); return b;
+        }
+
+        function initConfetti() {
+            const canvas = document.getElementById('confettiCanvas');
+            const ctx = canvas.getContext('2d');
+            canvas.width = window.innerWidth; canvas.height = window.innerHeight;
+            let pieces = [];
+            for (let i = 0; i < 100; i++) {
+                pieces.push({ x: Math.random()*canvas.width, y: Math.random()*canvas.height-canvas.height, speed: Math.random()*3+2, color: `hsl(${Math.random()*360}, 70%, 50%)`, w: 10, h: 10 });
+            }
+            function frame() {
+                ctx.clearRect(0,0,canvas.width,canvas.height);
+                pieces.forEach(p => { p.y += p.speed; if(p.y > canvas.height) p.y = -10; ctx.fillStyle=p.color; ctx.fillRect(p.x,p.y,p.w,p.h); });
+                if(document.getElementById('winScreen').style.display === 'flex') requestAnimationFrame(frame);
+            }
+            frame();
+        }
+
+        // 點擊盤面外關閉選單 (排除長按移動)
+        window.onpointerdown = (e) => {
+            if (!pad.contains(e.target) && !e.target.classList.contains('cell')) {
+                pad.style.display = 'none';
+                document.querySelectorAll('.cell').forEach(c => c.classList.remove('selected'));
+            }
+        };
+    </script>
+</body>
+</html>
